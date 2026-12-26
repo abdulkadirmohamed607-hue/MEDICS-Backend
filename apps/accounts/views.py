@@ -19,6 +19,8 @@ from .serializers import (
 )
 from .permissions import HasMEDICSPermission
 
+from apps.audit.utils import create_audit_log
+
 
 # =========================================================
 # JWT LOGIN API
@@ -29,6 +31,31 @@ class MEDICSLoginView(TokenObtainPairView):
     serializer_class = MEDICSTokenObtainPairSerializer
 
     permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+
+        response = super().post(request, *args, **kwargs)
+
+        if response.status_code == status.HTTP_200_OK:
+
+            username = request.data.get("username")
+
+            try:
+                user = User.objects.get(username=username)
+
+                create_audit_log(
+                    request=request,
+                    user=user,
+                    action="LOGIN",
+                    module="Authentication",
+                    description="User logged into MEDICS successfully.",
+                    obj=user,
+                )
+
+            except User.DoesNotExist:
+                pass
+
+        return response
 
 
 # =========================================================
@@ -61,6 +88,15 @@ class MEDICSLogoutView(APIView):
 
             # Blacklist refresh token
             token.blacklist()
+
+            # Record logout activity
+            create_audit_log(
+                request=request,
+                action="LOGOUT",
+                module="Authentication",
+                description="User logged out of MEDICS successfully.",
+                obj=request.user,
+            )
 
             return Response(
                 {"message": "Logout successful."},
