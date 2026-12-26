@@ -56,6 +56,9 @@ INSTALLED_APPS = [
     "apps.billing.apps.BillingConfig",
     "apps.sales.apps.SalesConfig",
     "apps.reports.apps.ReportsConfig",
+
+    #storage
+    'apps.storage',
 ]
 
 # =========================================================
