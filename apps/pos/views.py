@@ -2,8 +2,9 @@
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Q, Sum, F
+from django.db.models import Q, Sum, F, Count
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -30,10 +31,6 @@ from .serializers import (
     ReceiptSerializer,
 )
 
-
-# =========================================================
-# BASE POS VIEWSET
-# =========================================================
 
 class MEDICSPOSViewSet(viewsets.ModelViewSet):
 
@@ -105,6 +102,7 @@ class CustomerViewSet(MEDICSPOSViewSet):
         customer = self.get_object()
 
         customer.is_active = False
+
         customer.save(
             update_fields=["is_active", "updated_at"]
         )
@@ -210,10 +208,6 @@ class CustomerBillingViewSet(MEDICSPOSViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
-    # -----------------------------------------------------
-    # APPROVE BILLING AND ALL ITS ITEMS
-    # -----------------------------------------------------
-
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
 
@@ -266,10 +260,6 @@ class CustomerBillingViewSet(MEDICSPOSViewSet):
             "approved_items": approved_items,
         })
 
-    # -----------------------------------------------------
-    # SEND BILLING TO CASHIER
-    # -----------------------------------------------------
-
     @action(detail=True, methods=["post"])
     def send_to_cashier(self, request, pk=None):
 
@@ -281,8 +271,8 @@ class CustomerBillingViewSet(MEDICSPOSViewSet):
 
             if billing.status not in [
                 "Approved",
-                "Not Dispensed",
                 "Partially Dispensed",
+                "Dispensed",
             ]:
                 return Response(
                     {
@@ -380,10 +370,6 @@ class BillingItemViewSet(MEDICSPOSViewSet):
 
         serializer.save()
 
-    # -----------------------------------------------------
-    # REMOVE BILLING ITEM
-    # -----------------------------------------------------
-
     def destroy(self, request, *args, **kwargs):
 
         item = self.get_object()
@@ -416,10 +402,6 @@ class BillingItemViewSet(MEDICSPOSViewSet):
             status=status.HTTP_200_OK
         )
 
-    # -----------------------------------------------------
-    # DISPENSE MEDICINE
-    # -----------------------------------------------------
-
     @action(detail=True, methods=["post"])
     def dispense(self, request, pk=None):
 
@@ -434,7 +416,11 @@ class BillingItemViewSet(MEDICSPOSViewSet):
                 pk=item.medicine_id
             )
 
-            if item.billing.status != "Approved":
+            # Allow dispensing for approved and partially dispensed billing.
+            if item.billing.status not in [
+                "Approved",
+                "Partially Dispensed",
+            ]:
                 return Response(
                     {
                         "error": (
@@ -472,10 +458,7 @@ class BillingItemViewSet(MEDICSPOSViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            quantity = request.data.get(
-                "quantity",
-                remaining
-            )
+            quantity = request.data.get("quantity", remaining)
 
             try:
                 quantity = int(quantity)
@@ -522,13 +505,10 @@ class BillingItemViewSet(MEDICSPOSViewSet):
             medicine.quantity -= quantity
 
             medicine.save(
-                update_fields=[
-                    "quantity",
-                    "updated_at",
-                ]
+                update_fields=["quantity", "updated_at"]
             )
 
-            # Update billing item.
+            # Update billing item dispensing.
             item.dispensed_quantity += quantity
 
             item.remaining_qty = (
@@ -565,7 +545,7 @@ class BillingItemViewSet(MEDICSPOSViewSet):
                 ),
             )
 
-            # Update billing status.
+            # Check whether all active items are fully dispensed.
             active_items = item.billing.items.exclude(
                 status="Cancelled"
             )
@@ -575,15 +555,12 @@ class BillingItemViewSet(MEDICSPOSViewSet):
             ).exists()
 
             if all_dispensed:
-                item.billing.status = "Approved"
+                item.billing.status = "Dispensed"
             else:
                 item.billing.status = "Partially Dispensed"
 
             item.billing.save(
-                update_fields=[
-                    "status",
-                    "updated_at",
-                ]
+                update_fields=["status", "updated_at"]
             )
 
         return Response({
@@ -595,6 +572,7 @@ class BillingItemViewSet(MEDICSPOSViewSet):
             "remaining_quantity": item.remaining_qty,
             "available_stock": medicine.quantity,
             "item_status": item.status,
+            "billing_status": item.billing.status,
         })
 
 
@@ -659,10 +637,7 @@ class PaymentViewSet(MEDICSPOSViewSet):
             total_amount = billing.total_amount
 
             paid_amount = billing.payments.filter(
-                status__in=[
-                    "Paid",
-                    "Partially Paid",
-                ]
+                status__in=["Paid", "Partially Paid"]
             ).aggregate(
                 total=Sum("amount_received")
             )["total"] or Decimal("0.00")
@@ -696,10 +671,7 @@ class PaymentViewSet(MEDICSPOSViewSet):
                 billing.status = "Completed"
 
                 billing.save(
-                    update_fields=[
-                        "status",
-                        "updated_at",
-                    ]
+                    update_fields=["status", "updated_at"]
                 )
 
         response_serializer = self.get_serializer(payment)
@@ -711,7 +683,7 @@ class PaymentViewSet(MEDICSPOSViewSet):
 
 
 # =========================================================
-# RECEIPTS
+# RECEIPTS AND COLLECTION REPORT
 # =========================================================
 
 class ReceiptViewSet(MEDICSPOSViewSet):
@@ -720,7 +692,8 @@ class ReceiptViewSet(MEDICSPOSViewSet):
         "payment",
         "payment__billing",
         "payment__billing__customer",
-        "issued_by"
+        "issued_by",
+        "payment__paid_by",
     ).all()
 
     serializer_class = ReceiptSerializer
@@ -734,6 +707,7 @@ class ReceiptViewSet(MEDICSPOSViewSet):
     permission_map = {
         "list": "accounts.sales_view",
         "retrieve": "accounts.sales_view",
+        "collection_report": "accounts.sales_view",
     }
 
     def get_queryset(self):
@@ -741,13 +715,10 @@ class ReceiptViewSet(MEDICSPOSViewSet):
         queryset = super().get_queryset()
 
         payment_id = self.request.query_params.get("payment")
-
         billing_id = self.request.query_params.get("billing")
 
         if payment_id:
-            queryset = queryset.filter(
-                payment_id=payment_id
-            )
+            queryset = queryset.filter(payment_id=payment_id)
 
         if billing_id:
             queryset = queryset.filter(
@@ -755,3 +726,219 @@ class ReceiptViewSet(MEDICSPOSViewSet):
             )
 
         return queryset
+
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="collection-report"
+    )
+    def collection_report(self, request):
+
+        queryset = self.get_queryset().filter(
+            payment__status__in=[
+                "Paid",
+                "Partially Paid",
+            ]
+        )
+
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
+
+        parsed_start = None
+        parsed_end = None
+
+        if start_date:
+            parsed_start = parse_date(start_date)
+
+            if not parsed_start:
+                return Response(
+                    {
+                        "error": "Invalid start_date. Use YYYY-MM-DD."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            queryset = queryset.filter(
+                issued_at__date__gte=parsed_start
+            )
+
+        if end_date:
+            parsed_end = parse_date(end_date)
+
+            if not parsed_end:
+                return Response(
+                    {
+                        "error": "Invalid end_date. Use YYYY-MM-DD."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            queryset = queryset.filter(
+                issued_at__date__lte=parsed_end
+            )
+
+        if parsed_start and parsed_end and parsed_start > parsed_end:
+            return Response(
+                {
+                    "error": "Start date cannot be after end date."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        queryset = queryset.order_by("-issued_at")
+
+        summary = queryset.aggregate(
+            total_collected=Sum("payment__amount_received")
+        )
+
+        total_collected = (
+            summary["total_collected"] or Decimal("0.00")
+        )
+
+        transaction_count = queryset.count()
+
+        payment_methods = queryset.values(
+            "payment__payment_method"
+        ).annotate(
+            total_collected=Sum("payment__amount_received"),
+            transaction_count=Count("id"),
+        ).order_by("payment__payment_method")
+
+        return Response({
+            "summary": {
+                "total_collected": str(total_collected),
+                "transaction_count": transaction_count,
+            },
+            "payment_methods": [
+                {
+                    "payment_method": item["payment__payment_method"],
+                    "total_collected": str(
+                        item["total_collected"] or Decimal("0.00")
+                    ),
+                    "transaction_count": item["transaction_count"],
+                }
+                for item in payment_methods
+            ],
+            "results": self.get_serializer(
+                queryset,
+                many=True
+            ).data,
+        })
+
+
+# =========================================================
+# SALES REPORTS
+# =========================================================
+
+class SalesReportViewSet(MEDICSPOSViewSet):
+
+    queryset = Payment.objects.select_related(
+        "billing",
+        "billing__customer",
+        "paid_by"
+    ).all()
+
+    serializer_class = PaymentSerializer
+
+    permission_map = {
+        "list": "accounts.reports_view",
+    }
+
+    def list(self, request, *args, **kwargs):
+
+        payments = self.get_queryset()
+
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
+
+        parsed_start = None
+        parsed_end = None
+
+        if start_date:
+            parsed_start = parse_date(start_date)
+
+            if not parsed_start:
+                return Response(
+                    {
+                        "error": "Invalid start_date. Use YYYY-MM-DD."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            payments = payments.filter(
+                created_at__date__gte=parsed_start
+            )
+
+        if end_date:
+            parsed_end = parse_date(end_date)
+
+            if not parsed_end:
+                return Response(
+                    {
+                        "error": "Invalid end_date. Use YYYY-MM-DD."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            payments = payments.filter(
+                created_at__date__lte=parsed_end
+            )
+
+        if parsed_start and parsed_end and parsed_start > parsed_end:
+            return Response(
+                {
+                    "error": "Start date cannot be after end date."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        payments = payments.order_by("-created_at")
+
+        summary = payments.aggregate(
+            total_sales=Sum("amount_due"),
+            total_collected=Sum("amount_received"),
+            total_outstanding=Sum("balance"),
+            transaction_count=Count("id"),
+        )
+
+        results = []
+
+        for payment in payments:
+
+            results.append({
+                "id": payment.id,
+                "billing": payment.billing_id,
+                "billing_number": payment.billing.billing_number,
+                "customer_name": payment.billing.customer.name,
+                "payment_number": payment.payment_number,
+                "amount_due": str(payment.amount_due),
+                "amount_received": str(payment.amount_received),
+                "balance": str(payment.balance),
+                "change": str(payment.change),
+                "payment_method": payment.payment_method,
+                "reference_number": payment.reference_number,
+                "status": payment.status,
+                "paid_by": payment.paid_by_id,
+                "paid_by_name": (
+                    payment.paid_by.username
+                    if payment.paid_by
+                    else ""
+                ),
+                "created_at": payment.created_at,
+            })
+
+        return Response({
+            "summary": {
+                "total_sales": str(
+                    summary["total_sales"] or Decimal("0.00")
+                ),
+                "total_collected": str(
+                    summary["total_collected"] or Decimal("0.00")
+                ),
+                "total_outstanding": str(
+                    summary["total_outstanding"] or Decimal("0.00")
+                ),
+                "transaction_count": summary["transaction_count"],
+            },
+            "results": results,
+        })

@@ -68,6 +68,7 @@ class MedicinePickerSerializer(serializers.ModelSerializer):
         ]
 
     def get_status(self, obj):
+
         if obj.quantity <= 0:
             return "Out of Stock"
 
@@ -181,11 +182,14 @@ class BillingItemSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
 
         if "medicine" in validated_data:
+
             medicine = validated_data["medicine"]
 
             if medicine.pk != instance.medicine_id:
                 raise serializers.ValidationError({
-                    "medicine": "Changing medicine on an existing billing item is not allowed."
+                    "medicine": (
+                        "Changing medicine on an existing billing item is not allowed."
+                    )
                 })
 
         return super().update(instance, validated_data)
@@ -332,8 +336,29 @@ class ReceiptSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    payment_method = serializers.CharField(
+        source="payment.payment_method",
+        read_only=True
+    )
+
+    payment_status = serializers.CharField(
+        source="payment.status",
+        read_only=True
+    )
+
+    payment_reference = serializers.CharField(
+        source="payment.reference_number",
+        read_only=True
+    )
+
+    paid_by_name = serializers.CharField(
+        source="payment.paid_by.username",
+        read_only=True
+    )
+
     class Meta:
         model = Receipt
+
         fields = [
             "id",
             "receipt_number",
@@ -343,6 +368,10 @@ class ReceiptSerializer(serializers.ModelSerializer):
             "customer_name",
             "amount_due",
             "amount_received",
+            "payment_method",
+            "payment_status",
+            "payment_reference",
+            "paid_by_name",
             "issued_by",
             "issued_at",
         ]

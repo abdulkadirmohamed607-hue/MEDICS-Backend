@@ -8,6 +8,7 @@ from .views import (
     MedicinePickerViewSet,
     PaymentViewSet,
     ReceiptViewSet,
+    SalesReportViewSet,
 )
 
 router = DefaultRouter()
@@ -46,6 +47,12 @@ router.register(
     "receipts",
     ReceiptViewSet,
     basename="pos-receipts"
+)
+
+router.register(
+    "reports/sales",
+    SalesReportViewSet,
+    basename="pos-reports-sales"
 )
 
 urlpatterns = router.urls
