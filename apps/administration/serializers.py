@@ -63,6 +63,31 @@ class SystemSettingSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate(self, attrs):
+        category = attrs.get(
+            "category",
+            getattr(self.instance, "category", None)
+        )
+
+        if category == "reorderLevel":
+            existing = SystemSetting.objects.filter(
+                category="reorderLevel"
+            )
+
+            if self.instance:
+                existing = existing.exclude(
+                    pk=self.instance.pk
+                )
+
+            if existing.exists():
+                raise serializers.ValidationError({
+                    "category": (
+                        "Only one Reorder Level configuration is allowed."
+                    )
+                })
+
+        return attrs
+
 
 class PharmacySettingSerializer(serializers.ModelSerializer):
 

@@ -16,6 +16,7 @@ class SystemSetting(models.Model):
         ("checkInTypes", "Check-in Types"),
         ("consultants", "Consultants"),
         ("clinics", "Clinics"),
+        ("reorderLevel", "Reorder Level"),
     ]
 
     category = models.CharField(
