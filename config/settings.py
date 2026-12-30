@@ -16,7 +16,9 @@ load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = os.getenv("SECRET_KEY")
 
 if not SECRET_KEY:
-    raise ValueError("SECRET_KEY haijawekwa kwenye .env file.")
+    raise ValueError(
+        "SECRET_KEY haijawekwa kwenye environment variables."
+    )
 
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
@@ -58,9 +60,9 @@ INSTALLED_APPS = [
     "apps.reports.apps.ReportsConfig",
     "apps.administration.apps.AdministrationConfig",
 
-    #storage
-    'apps.storage',
-    'apps.pos.apps.PosConfig',
+    # Storage and POS
+    "apps.storage",
+    "apps.pos.apps.PosConfig",
 ]
 
 # =========================================================
@@ -69,8 +71,13 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+
+    # WhiteNoise - static files
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+
     "django.contrib.sessions.middleware.SessionMiddleware",
 
+    # CORS
     "corsheaders.middleware.CorsMiddleware",
 
     "django.middleware.common.CommonMiddleware",
@@ -102,21 +109,34 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
+
 ASGI_APPLICATION = "config.asgi.application"
 
 # =========================================================
-# POSTGRESQL DATABASE
+# DATABASE - POSTGRESQL
 # =========================================================
 
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
+
         "NAME": os.getenv("DB_NAME", "medics_db"),
+
         "USER": os.getenv("DB_USER", "medics_user"),
+
         "PASSWORD": os.getenv("DB_PASSWORD", ""),
+
         "HOST": os.getenv("DB_HOST", "localhost"),
+
         "PORT": os.getenv("DB_PORT", "5432"),
-        "CONN_MAX_AGE": 60,
+
+        "CONN_MAX_AGE": int(
+            os.getenv("DB_CONN_MAX_AGE", "60")
+        ),
+
+        "OPTIONS": {
+            "sslmode": os.getenv("DB_SSLMODE", "prefer"),
+        },
     }
 }
 
@@ -146,12 +166,11 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+
     "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
 
-    # Refresh token rotation
     "ROTATE_REFRESH_TOKENS": True,
 
-    # Blacklist previously used refresh tokens
     "BLACKLIST_AFTER_ROTATION": True,
 
     "AUTH_HEADER_TYPES": ("Bearer",),
@@ -164,9 +183,58 @@ SIMPLE_JWT = {
 # =========================================================
 
 CORS_ALLOWED_ORIGINS = [
-    "http://localhost:4200",
-    "http://127.0.0.1:4200",
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:4200,http://127.0.0.1:4200"
+    ).split(",")
+    if origin.strip()
 ]
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CSRF_TRUSTED_ORIGINS",
+        ""
+    ).split(",")
+    if origin.strip()
+]
+
+# =========================================================
+# SECURITY - PRODUCTION
+# =========================================================
+
+SECURE_PROXY_SSL_HEADER = (
+    "HTTP_X_FORWARDED_PROTO",
+    "https",
+)
+
+SECURE_SSL_REDIRECT = (
+    os.getenv("SECURE_SSL_REDIRECT", "False").lower() == "true"
+)
+
+SESSION_COOKIE_SECURE = (
+    os.getenv("SESSION_COOKIE_SECURE", "False").lower() == "true"
+)
+
+CSRF_COOKIE_SECURE = (
+    os.getenv("CSRF_COOKIE_SECURE", "False").lower() == "true"
+)
+
+SECURE_HSTS_SECONDS = int(
+    os.getenv("SECURE_HSTS_SECONDS", "0")
+)
+
+SECURE_HSTS_INCLUDE_SUBDOMAINS = (
+    os.getenv(
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+        "False"
+    ).lower() == "true"
+)
+
+SECURE_HSTS_PRELOAD = (
+    os.getenv("SECURE_HSTS_PRELOAD", "False").lower() == "true"
+)
 
 # =========================================================
 # PASSWORD VALIDATION
@@ -215,13 +283,26 @@ USE_TZ = True
 # STATIC AND MEDIA FILES
 # =========================================================
 
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-MEDIA_URL = "media/"
+MEDIA_URL = "/media/"
 
 MEDIA_ROOT = BASE_DIR / "media"
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+
+    "staticfiles": {
+        "BACKEND": (
+            "whitenoise.storage."
+            "CompressedManifestStaticFilesStorage"
+        ),
+    },
+}
 
 # =========================================================
 # EMAIL CONFIGURATION

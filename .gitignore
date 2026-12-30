@@ -20,3 +20,7 @@ db.sqlite3
 # Django generated files
 staticfiles/
 media/
+
+# Python cache
+__pycache__/
+*.py[cod]
